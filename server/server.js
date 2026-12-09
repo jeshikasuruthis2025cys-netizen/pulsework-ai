@@ -18,6 +18,7 @@ import AdminRoutes from "./routes/AdminRoutes.js";
 import UploadRoutes from "./routes/UploadRoutes.js";
 import AIChatRoutes from "./routes/AIChatRoutes.js";
 import NotificationRoutes from "./routes/NotificationRoutes.js";
+import ActivityRoutes from "./routes/ActivityRoutes.js";
 
 // Socket.IO
 import { initSocket } from "./sockets/index.js";
@@ -163,6 +164,9 @@ app.use("/api/ai-chat", AIChatRoutes);
 
 // Notifications (own notifications only)
 app.use("/api/notifications", NotificationRoutes);
+
+// Team activity feed (managers and admins only)
+app.use("/api/activity", ActivityRoutes);
 
 // =====================================
 // 404 HANDLER

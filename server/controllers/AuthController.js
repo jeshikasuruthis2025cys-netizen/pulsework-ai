@@ -701,7 +701,8 @@ export const resetPassword = async (req, res) => {
 
     try {
 
-        const { token, newPassword } = req.body;
+        const token = req.params.token || req.body.token;
+        const { newPassword } = req.body;
 
         if (
             typeof token !== "string" ||

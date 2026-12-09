@@ -2,7 +2,11 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 
 import validateMiddleware from "../middleware/validateMiddleware.js";
-import { registerSchema } from "../validations/authValidation.js";
+import {
+    forgotPasswordSchema,
+    registerSchema,
+    resetPasswordSchema
+} from "../validations/authValidation.js";
 
 import authMiddleware, {
     allowRoles
@@ -50,7 +54,17 @@ router.post("/login", login);
 
 router.post("/refresh", refreshAccessToken);
 
-router.post("/forgot-password", forgotPassword);
+router.post(
+    "/forgot-password",
+    validateMiddleware(forgotPasswordSchema),
+    forgotPassword
+);
+
+router.post(
+    "/reset-password",
+    validateMiddleware(resetPasswordSchema),
+    resetPassword
+);
 
 router.post("/reset-password/:token", resetPassword);
 

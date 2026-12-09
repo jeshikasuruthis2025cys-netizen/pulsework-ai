@@ -1,12 +1,13 @@
 import { GoogleGenAI } from "@google/genai";
 import mongoose from "mongoose";
 import Task from "../models/Task.js";
+import openai from "../config/openai.js";
 
 // =====================================
 // GEMINI CONFIGURATION
 // =====================================
 
-const ai = process.env.GEMINI_API_KEY
+const gemini = process.env.GEMINI_API_KEY
     ? new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
     : null;
 
@@ -99,10 +100,10 @@ export const chatWithAI = async (req, res) => {
 
         const userId = req.user.id;
 
-        if (!ai) {
+        if (!openai && !gemini) {
             return res.status(500).json({
                 success: false,
-                message: "AI service is not configured."
+                message: "AI service is not configured. Set OPENAI_API_KEY or GEMINI_API_KEY."
             });
         }
 
@@ -172,21 +173,46 @@ export const chatWithAI = async (req, res) => {
 
         // Generate AI response
 
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        let aiReply;
 
-            contents: conversation,
+        if (openai) {
+            const response = await openai.chat.completions.create({
+                model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
+                messages: [
+                    {
+                        role: "system",
+                        content: SYSTEM_INSTRUCTION
+                    },
+                    ...conversation.map((item) => ({
+                        role: item.role === "model" ? "assistant" : "user",
+                        content: item.parts.map((part) => part.text).join("\n")
+                    }))
+                ],
+                max_completion_tokens: 1000
+            });
 
-            config: {
-                systemInstruction: SYSTEM_INSTRUCTION,
-                temperature: 0.7,
-                maxOutputTokens: 1000
-            }
-        });
+            const content = response.choices[0]?.message?.content;
+            aiReply = typeof content === "string" ? content.trim() : "";
+        } else {
+            const response = await gemini.models.generateContent({
+                model: "gemini-2.5-flash",
+                contents: conversation,
+                config: {
+                    systemInstruction: SYSTEM_INSTRUCTION,
+                    temperature: 0.7,
+                    maxOutputTokens: 1000
+                }
+            });
 
-        const aiReply =
-            response.text ||
-            "Sorry, I could not generate a response.";
+            aiReply = response.text?.trim() || "";
+        }
+
+        if (!aiReply) {
+            return res.status(502).json({
+                success: false,
+                message: "The AI provider returned an empty response. Please try again."
+            });
+        }
 
         // Save AI response
 
@@ -210,9 +236,27 @@ export const chatWithAI = async (req, res) => {
 
     } catch (error) {
 
-        console.error("AI CHAT ERROR:", error);
+        console.error("AI CHAT ERROR:", {
+            status: error.status,
+            code: error.code,
+            message: error.message
+        });
 
-        return res.status(500).json({
+        if (error.status === 429 || error.code === "insufficient_quota") {
+            return res.status(429).json({
+                success: false,
+                message: "The AI provider limit has been reached. Please try again later."
+            });
+        }
+
+        if (error.status === 401 || error.status === 403) {
+            return res.status(503).json({
+                success: false,
+                message: "The AI provider rejected its API key. Check the server AI configuration."
+            });
+        }
+
+        return res.status(502).json({
             success: false,
             message: "Unable to generate AI response."
         });
