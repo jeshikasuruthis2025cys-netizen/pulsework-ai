@@ -20,7 +20,8 @@ export const registerSchema = z.object({
         .email("Enter a valid email address")
         .transform(value => value.toLowerCase()),
 
-    password: strongPassword
+    password: strongPassword,
+    role: z.enum(["admin", "manager", "member"]).optional().default("member")
 });
 
 export const loginSchema = z.object({

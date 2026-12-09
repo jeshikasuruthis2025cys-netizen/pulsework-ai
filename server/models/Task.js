@@ -12,6 +12,12 @@ const attachmentSchema = new mongoose.Schema(
       trim: true,
     },
 
+    folderPath: {
+      type: String,
+      default: "",
+      maxlength: 500,
+    },
+
     fileUrl: {
       type: String,
       required: true,

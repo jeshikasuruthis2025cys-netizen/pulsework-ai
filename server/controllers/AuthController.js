@@ -4,14 +4,16 @@ import Session from "../models/Session.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import {
+    disconnectSession,
+    disconnectUser
+} from "../socket/index.js";
 
 // =====================================
 // TOKEN SETTINGS
 // =====================================
 
-// TEMPORARY: 10 seconds for testing token expiration.
-// After testing, change this back to "15m".
-const ACCESS_TOKEN_EXPIRY = "10s";
+const ACCESS_TOKEN_EXPIRY = "15m";
 
 const REFRESH_TOKEN_DAYS = 7;
 
@@ -118,9 +120,32 @@ const createSession = async (user, req, res) => {
 
 export const registerUser = async (req, res) => {
     try {
-        const { name, email, password } = req.body;
+        const {
+            name,
+            email,
+            password,
+            role = "member"
+        } = req.body;
 
         const normalizedEmail = email.trim().toLowerCase();
+
+        if (!["admin", "manager", "member"].includes(role)) {
+            return res.status(400).json({
+                success: false,
+                message: "Choose a valid account role."
+            });
+        }
+
+        if (role === "admin") {
+            const existingAdmin = await User.exists({ role: "admin" });
+
+            if (existingAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: "An Admin already exists. Ask an Admin to create another account."
+                });
+            }
+        }
 
         const existingUser = await User.findOne({
             email: normalizedEmail
@@ -139,14 +164,14 @@ export const registerUser = async (req, res) => {
             name: name.trim(),
             email: normalizedEmail,
             password: hashedPassword,
-            role: "member",
+            role,
             isActive: true,
             tokenVersion: 0
         });
 
         return res.status(201).json({
             success: true,
-            message: "Registration successful",
+            message: `${role.charAt(0).toUpperCase()}${role.slice(1)} registration successful.`,
             user: {
                 id: user._id,
                 name: user.name,
@@ -359,6 +384,8 @@ export const logoutUser = async (req, res) => {
             }
         }
 
+        disconnectSession(req.user.sessionId);
+
         res.clearCookie(
             "pulseworks_refresh",
             refreshCookieOptions
@@ -400,6 +427,7 @@ export const logoutAllSessions = async (req, res) => {
         await User.findByIdAndUpdate(req.user.id, {
             $inc: { tokenVersion: 1 }
         });
+        disconnectUser(req.user.id);
 
         res.clearCookie(
             "pulseworks_refresh",
@@ -474,6 +502,7 @@ export const updatePassword = async (req, res) => {
                 }
             }
         );
+        disconnectUser(user._id.toString());
 
         res.clearCookie(
             "pulseworks_refresh",
@@ -584,6 +613,7 @@ export const resetPassword = async (req, res) => {
                 }
             }
         );
+        disconnectUser(user._id.toString());
 
         res.clearCookie(
             "pulseworks_refresh",
@@ -663,6 +693,8 @@ export const revokeSession = async (req, res) => {
             });
         }
 
+        disconnectSession(session._id.toString());
+
         return res.json({
             success: true,
             message: "Session revoked successfully"
@@ -676,4 +708,11 @@ export const revokeSession = async (req, res) => {
             message: "Unable to revoke session"
         });
     }
+};
+
+export {
+    registerUser as register,
+    loginUser as login,
+    logoutUser as logout,
+    logoutAllSessions as logoutAll
 };

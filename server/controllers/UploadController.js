@@ -1,178 +1,143 @@
-import cloudinary from "cloudinary";
+import { v2 as cloudinary } from "cloudinary";
+import { randomUUID } from "crypto";
+import path from "path";
 
 // =====================================
 // CLOUDINARY CONFIGURATION
 // =====================================
 
-const cloudinaryV2 = cloudinary.v2;
-
-cloudinaryV2.config({
+cloudinary.config({
     cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
     api_key: process.env.CLOUDINARY_API_KEY,
     api_secret: process.env.CLOUDINARY_API_SECRET
 });
 
 // =====================================
-// CLOUDINARY UPLOAD FUNCTION
+// UPLOAD FILE TO CLOUDINARY
 // =====================================
 
 const uploadToCloudinary = (file) => {
-
     return new Promise((resolve, reject) => {
+        const extension = path.extname(file.originalname);
 
-        const extension = file.originalname
-            .split(".")
-            .pop()
-            .toLowerCase();
-
-        const isImage = file.mimetype.startsWith("image/");
-
-        const resourceType = isImage
+        const resourceType = file.mimetype.startsWith("image/")
             ? "image"
             : "raw";
 
-        const publicId = `${Date.now()}-${Math.random()
-            .toString(36)
-            .substring(2, 10)}`;
-
-        const stream = cloudinaryV2.uploader.upload_stream(
-
+        const uploadStream = cloudinary.uploader.upload_stream(
             {
-                folder: "pulseworks/attachments",
-
+                folder: "pulseworks/tasks",
+                public_id: `${randomUUID()}${extension}`,
                 resource_type: resourceType,
-
-                public_id: publicId,
-
-                tags: ["pulseworks", "task-attachment"],
-
-                context: {
-                    original_filename: file.originalname
-                }
+                use_filename: false,
+                unique_filename: false
             },
-
             (error, result) => {
-
                 if (error) {
                     return reject(error);
                 }
 
-                resolve({
-
-                    originalName: file.originalname,
-
-                    fileName: result.public_id,
-
-                    fileUrl: result.secure_url,
-
-                    publicId: result.public_id,
-
-                    resourceType: result.resource_type,
-
-                    format: result.format || extension,
-
-                    size: result.bytes,
-
-                    mimeType: file.mimetype
-
-                });
-
+                resolve(result);
             }
-
         );
 
-        stream.end(file.buffer);
-
+        uploadStream.end(file.buffer);
     });
-
 };
 
 // =====================================
-// UPLOAD FILES CONTROLLER
+// UPLOAD FILES
 // =====================================
 
 export const uploadFiles = async (req, res) => {
-
     try {
-
-        // Collect files from all supported field names
-
-        const files = [
-
+        const uploadedFiles = [
             ...(req.files?.file || []),
-
             ...(req.files?.files || []),
-
             ...(req.files?.["files[]"] || [])
-
         ];
 
-        if (!files.length) {
-
+        if (uploadedFiles.length === 0) {
             return res.status(400).json({
-
                 success: false,
-
                 message: "Please select at least one file."
-
             });
-
         }
 
-        // Check Cloudinary configuration
+        let folderPaths = [];
+        if (req.body.folderPaths) {
+            try {
+                folderPaths = JSON.parse(req.body.folderPaths);
+            } catch {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid folder information."
+                });
+            }
+
+            if (
+                !Array.isArray(folderPaths) ||
+                folderPaths.length !== uploadedFiles.length ||
+                folderPaths.some((folderPath) => typeof folderPath !== "string")
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid folder information."
+                });
+            }
+        }
 
         if (
             !process.env.CLOUDINARY_CLOUD_NAME ||
             !process.env.CLOUDINARY_API_KEY ||
             !process.env.CLOUDINARY_API_SECRET
         ) {
-
             return res.status(500).json({
-
                 success: false,
-
                 message: "Cloudinary configuration is missing."
-
             });
-
         }
 
-        // Upload all files
+        const results = await Promise.all(
+            uploadedFiles.map(async (file, index) => {
+                const result = await uploadToCloudinary(file);
+                const folderPath = (folderPaths[index] || "")
+                    .replace(/\\/g, "/")
+                    .split("/")
+                    .filter((segment) => segment && segment !== "." && segment !== "..")
+                    .join("/");
 
-        const uploadedFiles = await Promise.all(
-
-            files.map(file => uploadToCloudinary(file))
-
+                return {
+                    originalName: file.originalname,
+                    fileName: file.originalname,
+                    folderPath,
+                    fileUrl: result.secure_url,
+                    publicId: result.public_id,
+                    mimeType: file.mimetype,
+                    format: result.format || "",
+                    fileType: file.mimetype.startsWith("image/")
+                        ? "image"
+                        : "file"
+                };
+            })
         );
 
         return res.status(200).json({
-
             success: true,
-
             message: "Files uploaded successfully.",
-
-            files: uploadedFiles,
-
-            // Compatibility with existing single-file frontend
-
-            file: uploadedFiles[0]
-
+            files: results
         });
 
     } catch (error) {
-
-        console.error("FILE UPLOAD ERROR:", error);
+        console.error("File upload error:", error);
 
         return res.status(500).json({
-
             success: false,
-
             message: "File upload failed.",
-
-            error: error.message
-
+            error:
+                process.env.NODE_ENV === "development"
+                    ? error.message
+                    : undefined
         });
-
     }
-
 };

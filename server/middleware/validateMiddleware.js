@@ -3,12 +3,15 @@ const validateMiddleware = (schema) => {
         const result = schema.safeParse(req.body);
 
         if (!result.success) {
+            const messages = result.error.issues.map(
+                (issue) => issue.message
+            );
+
             return res.status(400).json({
                 success: false,
-                message: "Validation failed",
-                errors: result.error.issues.map(
-                    (issue) => issue.message
-                )
+                // First problem is shown to the user as the main message
+                message: messages[0] || "Validation failed",
+                errors: messages
             });
         }
 

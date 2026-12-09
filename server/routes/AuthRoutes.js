@@ -1,11 +1,19 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
+
+import validateMiddleware from "../middleware/validateMiddleware.js";
+import { registerSchema } from "../validations/authValidation.js";
+
+import authMiddleware, {
+    allowRoles
+} from "../middleware/authMiddleware.js";
 
 import {
-    registerUser,
-    loginUser,
+    register,
+    login,
     refreshAccessToken,
-    logoutUser,
-    logoutAllSessions,
+    logout,
+    logoutAll,
     updatePassword,
     forgotPassword,
     resetPassword,
@@ -13,79 +21,57 @@ import {
     revokeSession
 } from "../controllers/AuthController.js";
 
-import authMiddleware from "../middleware/authMiddleware.js";
-import validateMiddleware from "../middleware/validateMiddleware.js";
-
-import {
-    registerSchema,
-    loginSchema,
-    updatePasswordSchema,
-    forgotPasswordSchema,
-    resetPasswordSchema
-} from "../validations/authValidation.js";
-
 const router = express.Router();
 
-// PUBLIC ROUTES
+// =====================================
+// PUBLIC AUTH ROUTES
+// =====================================
+
+// Limit repeated public registration attempts.
+const registerLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: "Too many registration attempts. Try again later."
+    }
+});
+
 router.post(
     "/register",
+    registerLimiter,
     validateMiddleware(registerSchema),
-    registerUser
+    register
 );
 
-router.post(
-    "/login",
-    validateMiddleware(loginSchema),
-    loginUser
+router.post("/login", login);
+
+router.post("/refresh", refreshAccessToken);
+
+router.post("/forgot-password", forgotPassword);
+
+router.post("/reset-password/:token", resetPassword);
+
+// =====================================
+// PROTECTED AUTH ROUTES
+// =====================================
+
+router.use(authMiddleware);
+
+router.use(
+    allowRoles("admin", "manager", "member")
 );
 
-router.post(
-    "/refresh",
-    refreshAccessToken
-);
+router.post("/logout", logout);
 
-router.post(
-    "/forgot-password",
-    validateMiddleware(forgotPasswordSchema),
-    forgotPassword
-);
+router.post("/logout-all", logoutAll);
 
-router.post(
-    "/reset-password",
-    validateMiddleware(resetPasswordSchema),
-    resetPassword
-);
+router.put("/update-password", updatePassword);
 
-// PROTECTED ROUTES
-router.post(
-    "/logout",
-    authMiddleware,
-    logoutUser
-);
+router.get("/sessions", getSessions);
 
-router.post(
-    "/logout-all",
-    authMiddleware,
-    logoutAllSessions
-);
-
-router.put(
-    "/update-password",
-    authMiddleware,
-    validateMiddleware(updatePasswordSchema),
-    updatePassword
-);
-
-router.get(
-    "/sessions",
-    authMiddleware,
-    getSessions
-);
-
-router.delete(
-    "/sessions/:sessionId",
-    authMiddleware,
-    revokeSession
-);
+router.delete("/sessions/:sessionId", revokeSession);
 
 export default router;
