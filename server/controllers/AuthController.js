@@ -21,8 +21,8 @@ const REFRESH_TOKEN_DAYS = 7;
 
 const refreshCookieOptions = {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+    secure: true,
+    sameSite: "none",
     path: "/api/auth",
     maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 };
