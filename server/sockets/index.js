@@ -1,7 +1,7 @@
 import { Server } from "socket.io";
 import Session from "../models/Session.js";
 import User from "../models/User.js";
-import { verifyAccessToken } from "../utils/verifyAccessToken.js";
+import { verifyAccessToken } from "../middleware/verifyAccessToken.js";
 
 let io = null;
 
