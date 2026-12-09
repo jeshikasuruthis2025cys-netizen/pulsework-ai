@@ -20,7 +20,7 @@ import AIChatRoutes from "./routes/AIChatRoutes.js";
 import NotificationRoutes from "./routes/NotificationRoutes.js";
 
 // Socket.IO
-import { initSocket } from "./socket/index.js";
+import { initSocket } from "./sockets/index.js";
 
 // =====================================
 // ENVIRONMENT CONFIGURATION
