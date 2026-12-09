@@ -27,7 +27,7 @@ const router = express.Router();
 // PUBLIC AUTH ROUTES
 // =====================================
 
-// Limit repeated public registration attempts.
+// Limits mass sign-ups from one IP
 const registerLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,

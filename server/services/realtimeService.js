@@ -7,10 +7,6 @@ import {
     disconnectUser
 } from "../socket/index.js";
 
-// =====================================
-// HELPERS
-// =====================================
-
 const idOf = (value) => {
     if (!value) return null;
     return String(value._id || value.id || value);
@@ -30,21 +26,10 @@ const safely = (name, fn) => async (...args) => {
     }
 };
 
-// =====================================
-// NOTIFICATIONS (saved in DB + pushed live)
-// =====================================
+// ---------- Notifications (saved in DB + pushed live) ----------
 
-const notifyUsers = async ({
-    recipients,
-    actor,
-    type,
-    title,
-    message,
-    task
-}) => {
-    const targets = unique(recipients.map(idOf)).filter(
-        (id) => id !== actor.id
-    );
+const notifyUsers = async ({ recipients, actor, type, title, message, task }) => {
+    const targets = unique(recipients.map(idOf)).filter((id) => id !== actor.id);
 
     await Promise.all(
         targets.map(async (userId) => {
@@ -79,17 +64,9 @@ const notifyUsers = async ({
     );
 };
 
-// =====================================
-// ACTIVITY FEED (managers only)
-// =====================================
+// ---------- Activity feed (managers only) ----------
 
-const recordActivity = async ({
-    actor,
-    action,
-    task,
-    targetUser,
-    message
-}) => {
+const recordActivity = async ({ actor, action, task, targetUser, message }) => {
     const created = await Activity.create({
         actor: actor.id,
         action,
@@ -110,33 +87,71 @@ const recordActivity = async ({
     });
 };
 
-// =====================================
-// TASK EVENTS
-// =====================================
+// ---------- Task events ----------
 
-// Who may see a task: its creator, its assignee, and all managers.
+// Who may see a task: creator, assignee, and all managers.
 const taskAudience = (task, extraUserIds = []) => ({
-    userIds: [
-        idOf(task.createdBy),
-        idOf(task.assignedTo),
-        ...extraUserIds
-    ],
+    userIds: [idOf(task.createdBy), idOf(task.assignedTo), ...extraUserIds],
     managers: true
 });
 
-export const handleTaskCreated = safely(
-    "taskCreated",
-    async ({ actor, task }) => {
-        const data = plainTask(task);
+export const handleTaskCreated = safely("taskCreated", async ({ actor, task }) => {
+    const data = plainTask(task);
 
-        emitToAudience(taskAudience(data), "task:created", data);
+    emitToAudience(taskAudience(data), "task:created", data);
 
-        const assigneeId = idOf(data.assignedTo);
-        const assigneeName = data.assignedTo?.name;
+    const assigneeId = idOf(data.assignedTo);
+    const assigneeName = data.assignedTo?.name;
 
-        if (assigneeId && assigneeId !== actor.id) {
+    if (assigneeId && assigneeId !== actor.id) {
+        await notifyUsers({
+            recipients: [assigneeId],
+            actor,
+            type: "task_assigned",
+            title: "New task assigned to you",
+            message: `${actor.name} assigned you "${data.title}"`,
+            task: data
+        });
+    }
+
+    await recordActivity({
+        actor,
+        action: "task_created",
+        task: data,
+        targetUser: assigneeId,
+        message:
+            assigneeName && assigneeId !== actor.id
+                ? `${actor.name} created "${data.title}" and assigned it to ${assigneeName}`
+                : `${actor.name} created "${data.title}"`
+    });
+});
+
+export const handleTaskUpdated = safely("taskUpdated", async ({ actor, before, after }) => {
+    const data = plainTask(after);
+
+    const beforeAssignee = before.assignedTo || null;
+    const afterAssignee = idOf(data.assignedTo);
+
+    const changed = {
+        status: before.status !== data.status,
+        priority: before.priority !== data.priority,
+        assignee: (beforeAssignee || "") !== (afterAssignee || ""),
+        details:
+            before.title !== data.title ||
+            before.description !== data.description ||
+            String(before.dueDate || "") !==
+                String(data.dueDate ? new Date(data.dueDate).getTime() : "")
+    };
+
+    // Previous assignee included so the task disappears from their list
+    emitToAudience(taskAudience(data, [beforeAssignee]), "task:updated", data);
+
+    const counterparties = [idOf(data.createdBy), afterAssignee];
+
+    if (changed.assignee) {
+        if (afterAssignee) {
             await notifyUsers({
-                recipients: [assigneeId],
+                recipients: [afterAssignee],
                 actor,
                 type: "task_assigned",
                 title: "New task assigned to you",
@@ -145,205 +160,127 @@ export const handleTaskCreated = safely(
             });
         }
 
+        if (beforeAssignee) {
+            await notifyUsers({
+                recipients: [beforeAssignee],
+                actor,
+                type: "task_unassigned",
+                title: "Task removed from you",
+                message: `${actor.name} unassigned you from "${data.title}"`,
+                task: data
+            });
+        }
+
         await recordActivity({
             actor,
-            action: "task_created",
+            action: "task_assigned",
             task: data,
-            targetUser: assigneeId,
-            message:
-                assigneeName && assigneeId !== actor.id
-                    ? `${actor.name} created "${data.title}" and assigned it to ${assigneeName}`
-                    : `${actor.name} created "${data.title}"`
+            targetUser: afterAssignee,
+            message: afterAssignee
+                ? `${actor.name} assigned "${data.title}" to ${data.assignedTo?.name || "a member"}`
+                : `${actor.name} unassigned "${data.title}"`
         });
     }
-);
 
-export const handleTaskUpdated = safely(
-    "taskUpdated",
-    async ({ actor, before, after }) => {
-        const data = plainTask(after);
-
-        const beforeAssignee = before.assignedTo || null;
-        const afterAssignee = idOf(data.assignedTo);
-
-        const changed = {
-            status: before.status !== data.status,
-            priority: before.priority !== data.priority,
-            assignee: (beforeAssignee || "") !== (afterAssignee || ""),
-            details:
-                before.title !== data.title ||
-                before.description !== data.description ||
-                String(before.dueDate || "") !==
-                    String(data.dueDate ? new Date(data.dueDate).getTime() : "")
-        };
-
-        // 1) Live task update (previous assignee is included so the
-        //    task disappears from their list after reassignment)
-        emitToAudience(
-            taskAudience(data, [beforeAssignee]),
-            "task:updated",
-            data
-        );
-
-        const counterparties = [idOf(data.createdBy), afterAssignee];
-
-        // 2) Assignment notifications
-        if (changed.assignee) {
-            if (afterAssignee) {
-                await notifyUsers({
-                    recipients: [afterAssignee],
-                    actor,
-                    type: "task_assigned",
-                    title: "New task assigned to you",
-                    message: `${actor.name} assigned you "${data.title}"`,
-                    task: data
-                });
-            }
-
-            if (beforeAssignee) {
-                await notifyUsers({
-                    recipients: [beforeAssignee],
-                    actor,
-                    type: "task_unassigned",
-                    title: "Task removed from you",
-                    message: `${actor.name} unassigned you from "${data.title}"`,
-                    task: data
-                });
-            }
-
-            await recordActivity({
-                actor,
-                action: "task_assigned",
-                task: data,
-                targetUser: afterAssignee,
-                message: afterAssignee
-                    ? `${actor.name} assigned "${data.title}" to ${data.assignedTo?.name || "a member"}`
-                    : `${actor.name} unassigned "${data.title}"`
-            });
-        }
-
-        // 3) Status
-        if (changed.status) {
-            await notifyUsers({
-                recipients: counterparties.filter(
-                    (id) => !(changed.assignee && id === afterAssignee)
-                ),
-                actor,
-                type: "task_status_changed",
-                title: "Task status changed",
-                message: `${actor.name} moved "${data.title}" from ${before.status} to ${data.status}`,
-                task: data
-            });
-
-            await recordActivity({
-                actor,
-                action: "task_status_changed",
-                task: data,
-                message: `${actor.name} moved "${data.title}" from ${before.status} to ${data.status}`
-            });
-        }
-
-        // 4) Priority
-        if (changed.priority) {
-            await notifyUsers({
-                recipients: counterparties.filter(
-                    (id) => !(changed.assignee && id === afterAssignee)
-                ),
-                actor,
-                type: "task_priority_changed",
-                title: "Task priority changed",
-                message: `${actor.name} changed priority of "${data.title}" to ${data.priority}`,
-                task: data
-            });
-
-            await recordActivity({
-                actor,
-                action: "task_priority_changed",
-                task: data,
-                message: `${actor.name} changed priority of "${data.title}" from ${before.priority} to ${data.priority}`
-            });
-        }
-
-        // 5) Plain edits (title / description / due date)
-        if (changed.details && !changed.assignee) {
-            await notifyUsers({
-                recipients: counterparties,
-                actor,
-                type: "task_updated",
-                title: "Task updated",
-                message: `${actor.name} edited "${data.title}"`,
-                task: data
-            });
-
-            await recordActivity({
-                actor,
-                action: "task_updated",
-                task: data,
-                message: `${actor.name} edited "${data.title}"`
-            });
-        }
-    }
-);
-
-export const handleTaskDeleted = safely(
-    "taskDeleted",
-    async ({ actor, task }) => {
-        const data = plainTask(task);
-
-        emitToAudience(taskAudience(data), "task:deleted", {
-            _id: data._id,
-            title: data.title
-        });
-
+    if (changed.status) {
         await notifyUsers({
-            recipients: [idOf(data.createdBy), idOf(data.assignedTo)],
+            recipients: counterparties.filter((id) => !(changed.assignee && id === afterAssignee)),
             actor,
-            type: "task_deleted",
-            title: "Task deleted",
-            message: `${actor.name} deleted "${data.title}"`,
-            task: null
+            type: "task_status_changed",
+            title: "Task status changed",
+            message: `${actor.name} moved "${data.title}" from ${before.status} to ${data.status}`,
+            task: data
         });
 
         await recordActivity({
             actor,
-            action: "task_deleted",
+            action: "task_status_changed",
             task: data,
-            message: `${actor.name} deleted "${data.title}"`
+            message: `${actor.name} moved "${data.title}" from ${before.status} to ${data.status}`
         });
     }
-);
 
-// =====================================
-// MEMBER EVENTS (managers only)
-// =====================================
-
-export const handleMemberChanged = safely(
-    "memberChanged",
-    async ({ actor, member, change }) => {
-        emitToManagers("members:changed", {
-            change,
-            memberId: idOf(member)
+    if (changed.priority) {
+        await notifyUsers({
+            recipients: counterparties.filter((id) => !(changed.assignee && id === afterAssignee)),
+            actor,
+            type: "task_priority_changed",
+            title: "Task priority changed",
+            message: `${actor.name} changed priority of "${data.title}" to ${data.priority}`,
+            task: data
         });
 
-        if (change === "added") {
-            await recordActivity({
-                actor,
-                action: "member_added",
-                targetUser: idOf(member),
-                message: `${actor.name} added member ${member.name}`
-            });
-        }
-
-        if (change === "deactivated") {
-            await recordActivity({
-                actor,
-                action: "member_deactivated",
-                targetUser: idOf(member),
-                message: `${actor.name} deactivated member ${member.name}`
-            });
-
-            // Kick them out of any open socket immediately
-            disconnectUser(idOf(member));
-        }
+        await recordActivity({
+            actor,
+            action: "task_priority_changed",
+            task: data,
+            message: `${actor.name} changed priority of "${data.title}" from ${before.priority} to ${data.priority}`
+        });
     }
-);
+
+    if (changed.details && !changed.assignee) {
+        await notifyUsers({
+            recipients: counterparties,
+            actor,
+            type: "task_updated",
+            title: "Task updated",
+            message: `${actor.name} edited "${data.title}"`,
+            task: data
+        });
+
+        await recordActivity({
+            actor,
+            action: "task_updated",
+            task: data,
+            message: `${actor.name} edited "${data.title}"`
+        });
+    }
+});
+
+export const handleTaskDeleted = safely("taskDeleted", async ({ actor, task }) => {
+    const data = plainTask(task);
+
+    emitToAudience(taskAudience(data), "task:deleted", { _id: data._id, title: data.title });
+
+    await notifyUsers({
+        recipients: [idOf(data.createdBy), idOf(data.assignedTo)],
+        actor,
+        type: "task_deleted",
+        title: "Task deleted",
+        message: `${actor.name} deleted "${data.title}"`,
+        task: null
+    });
+
+    await recordActivity({
+        actor,
+        action: "task_deleted",
+        task: data,
+        message: `${actor.name} deleted "${data.title}"`
+    });
+});
+
+// ---------- Member events (managers only) ----------
+
+export const handleMemberChanged = safely("memberChanged", async ({ actor, member, change }) => {
+    emitToManagers("members:changed", { change, memberId: idOf(member) });
+
+    if (change === "added") {
+        await recordActivity({
+            actor,
+            action: "member_added",
+            targetUser: idOf(member),
+            message: `${actor.name} added member ${member.name}`
+        });
+    }
+
+    if (change === "deactivated") {
+        await recordActivity({
+            actor,
+            action: "member_deactivated",
+            targetUser: idOf(member),
+            message: `${actor.name} deactivated member ${member.name}`
+        });
+
+        disconnectUser(idOf(member));
+    }
+});

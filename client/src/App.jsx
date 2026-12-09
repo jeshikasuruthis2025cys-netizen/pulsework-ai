@@ -9,21 +9,22 @@ import {
     BrowserRouter,
     Routes,
     Route,
-    Navigate,
-    useLocation
+    Navigate
 } from "react-router-dom";
 
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Dashboard from "./pages/Dashboard";
-import ForgotPassword from "./pages/ForgotPassword";
-import ResetPassword from "./pages/ResetPassword";
 
 import API, {
     setAccessToken,
     clearAccessToken
 } from "./services/api";
+
+// =====================================
+// AUTH CONTEXT
+// =====================================
 
 const AuthContext = createContext(null);
 
@@ -31,22 +32,44 @@ export const useAuth = () => {
     return useContext(AuthContext);
 };
 
-/* =====================================
-   AUTH PROVIDER
-===================================== */
+// =====================================
+// AUTH PROVIDER
+// =====================================
 
 function AuthProvider({ children }) {
 
-    const [user, setUser] = useState(null);
-    const [checkingSession, setCheckingSession] = useState(true);
+    const [user, setUser] = useState(() => {
 
-    /* LOGIN */
+        try {
+            const savedUser =
+                localStorage.getItem("pulseworksUser");
+
+            return savedUser
+                ? JSON.parse(savedUser)
+                : null;
+
+        } catch {
+            localStorage.removeItem("pulseworksUser");
+            return null;
+        }
+    });
+
+    const [loadingAuth, setLoadingAuth] = useState(true);
+
+    // =====================================
+    // LOGIN
+    // =====================================
 
     const login = (userData, token) => {
 
-        setAccessToken(token);
+        if (!userData || !token) {
+            throw new Error("Invalid authentication data.");
+        }
 
         setUser(userData);
+
+        // Store access token in API memory
+        setAccessToken(token);
 
         localStorage.setItem(
             "pulseworksUser",
@@ -54,28 +77,38 @@ function AuthProvider({ children }) {
         );
     };
 
-    /* LOGOUT */
+    // =====================================
+    // LOGOUT
+    // =====================================
 
     const logout = async () => {
 
         try {
             await API.post("/auth/logout");
         } catch (error) {
-            console.error("Logout request failed:", error);
+            console.error(
+                "Logout request:",
+                error.response?.data || error.message
+            );
+        } finally {
+
+            setUser(null);
+
+            clearAccessToken();
+
+            localStorage.removeItem("pulseworksUser");
+            localStorage.removeItem("pulseworksAccessToken");
+            localStorage.removeItem("pulseworksToken");
         }
-
-        clearAccessToken();
-
-        setUser(null);
-
-        localStorage.removeItem("pulseworksUser");
     };
 
-    /* RESTORE LOGIN SESSION */
+    // =====================================
+    // REFRESH AUTHENTICATION
+    // =====================================
 
     useEffect(() => {
 
-        let active = true;
+        let mounted = true;
 
         const restoreSession = async () => {
 
@@ -86,40 +119,56 @@ function AuthProvider({ children }) {
                     {}
                 );
 
-                const token = response.data.accessToken;
+                const token = response.data?.accessToken;
 
                 if (!token) {
-                    throw new Error("Access token missing");
+                    throw new Error("Access token missing.");
                 }
 
-                if (!active) return;
-
+                // Restore token into API memory
                 setAccessToken(token);
 
-                const savedUser = localStorage.getItem(
-                    "pulseworksUser"
-                );
+                // Refresh endpoint may return user details
+                if (response.data?.user) {
 
-                if (savedUser) {
-                    setUser(JSON.parse(savedUser));
-                } else {
-                    setUser(null);
+                    if (mounted) {
+                        setUser(response.data.user);
+
+                        localStorage.setItem(
+                            "pulseworksUser",
+                            JSON.stringify(response.data.user)
+                        );
+                    }
+
+                } else if (mounted) {
+
+                    // Existing user is retained from localStorage.
+                    const savedUser =
+                        localStorage.getItem("pulseworksUser");
+
+                    if (savedUser) {
+                        setUser(JSON.parse(savedUser));
+                    } else {
+                        setUser(null);
+                    }
                 }
 
             } catch (error) {
 
-                if (!active) return;
-
                 clearAccessToken();
 
-                setUser(null);
-
                 localStorage.removeItem("pulseworksUser");
+                localStorage.removeItem("pulseworksAccessToken");
+                localStorage.removeItem("pulseworksToken");
+
+                if (mounted) {
+                    setUser(null);
+                }
 
             } finally {
 
-                if (active) {
-                    setCheckingSession(false);
+                if (mounted) {
+                    setLoadingAuth(false);
                 }
             }
         };
@@ -127,45 +176,53 @@ function AuthProvider({ children }) {
         restoreSession();
 
         return () => {
-            active = false;
+            mounted = false;
         };
 
     }, []);
 
-    /* HANDLE EXPIRED AUTHENTICATION */
+    // =====================================
+    // HANDLE EXPIRED SESSION
+    // =====================================
 
     useEffect(() => {
 
-        const handleAuthExpired = () => {
-
-            clearAccessToken();
+        const handleExpired = () => {
 
             setUser(null);
 
+            clearAccessToken();
+
             localStorage.removeItem("pulseworksUser");
+            localStorage.removeItem("pulseworksAccessToken");
+            localStorage.removeItem("pulseworksToken");
         };
 
         window.addEventListener(
             "auth:expired",
-            handleAuthExpired
+            handleExpired
         );
 
         return () => {
 
             window.removeEventListener(
                 "auth:expired",
-                handleAuthExpired
+                handleExpired
             );
         };
 
     }, []);
+
+    // =====================================
+    // AUTH CONTEXT VALUE
+    // =====================================
 
     const value = {
         user,
         setUser,
         login,
         logout,
-        checkingSession
+        loadingAuth
     };
 
     return (
@@ -175,43 +232,26 @@ function AuthProvider({ children }) {
     );
 }
 
-/* =====================================
-   SESSION LOADING
-===================================== */
-
-function SessionLoading() {
-
-    return (
-        <div className="session-loading">
-
-            <div className="session-loader"></div>
-
-            <p>Loading PulseWorks AI...</p>
-
-        </div>
-    );
-}
-
-/* =====================================
-   PROTECTED ROUTE
-===================================== */
+// =====================================
+// PROTECTED ROUTE
+// =====================================
 
 function ProtectedRoute({ children }) {
 
-    const { user, checkingSession } = useAuth();
+    const { user, loadingAuth } = useAuth();
 
-    const location = useLocation();
-
-    if (checkingSession) {
-        return <SessionLoading />;
+    if (loadingAuth) {
+        return (
+            <div className="app-loading">
+                Loading your workspace...
+            </div>
+        );
     }
 
     if (!user) {
-
         return (
             <Navigate
                 to="/login"
-                state={{ from: location }}
                 replace
             />
         );
@@ -220,113 +260,39 @@ function ProtectedRoute({ children }) {
     return children;
 }
 
-/* =====================================
-   PUBLIC ROUTE
-===================================== */
+// =====================================
+// PUBLIC ROUTE
+// =====================================
 
 function PublicRoute({ children }) {
 
-    const { user, checkingSession } = useAuth();
+    const { user, loadingAuth } = useAuth();
 
-    if (checkingSession) {
-        return <SessionLoading />;
+    if (loadingAuth) {
+        return (
+            <div className="app-loading">
+                Loading...
+            </div>
+        );
     }
 
     if (user) {
-        return <Navigate to="/dashboard" replace />;
+        return (
+            <Navigate
+                to="/dashboard"
+                replace
+            />
+        );
     }
 
     return children;
 }
 
-/* =====================================
-   APPLICATION ROUTES
-===================================== */
+// =====================================
+// APP COMPONENT
+// =====================================
 
-function AppRoutes() {
-
-    return (
-
-        <Routes>
-
-            {/* LANDING PAGE */}
-
-            <Route
-                path="/"
-                element={<Landing />}
-            />
-
-            {/* LOGIN */}
-
-            <Route
-                path="/login"
-                element={
-                    <PublicRoute>
-                        <Login />
-                    </PublicRoute>
-                }
-            />
-
-            {/* REGISTER */}
-
-            <Route
-                path="/register"
-                element={
-                    <PublicRoute>
-                        <Register />
-                    </PublicRoute>
-                }
-            />
-
-            {/* FORGOT PASSWORD */}
-
-            <Route
-                path="/forgot-password"
-                element={
-                    <PublicRoute>
-                        <ForgotPassword />
-                    </PublicRoute>
-                }
-            />
-
-            {/* RESET PASSWORD */}
-
-            <Route
-                path="/reset-password"
-                element={
-                    <PublicRoute>
-                        <ResetPassword />
-                    </PublicRoute>
-                }
-            />
-
-            {/* DASHBOARD */}
-
-            <Route
-                path="/dashboard"
-                element={
-                    <ProtectedRoute>
-                        <Dashboard />
-                    </ProtectedRoute>
-                }
-            />
-
-            {/* UNKNOWN ROUTE */}
-
-            <Route
-                path="*"
-                element={<Navigate to="/" replace />}
-            />
-
-        </Routes>
-    );
-}
-
-/* =====================================
-   MAIN APP
-===================================== */
-
-function App() {
+export default function App() {
 
     return (
 
@@ -334,12 +300,68 @@ function App() {
 
             <AuthProvider>
 
-                <AppRoutes />
+                <Routes>
+
+                    {/* LANDING PAGE */}
+
+                    <Route
+                        path="/"
+                        element={
+                            <PublicRoute>
+                                <Landing />
+                            </PublicRoute>
+                        }
+                    />
+
+                    {/* LOGIN */}
+
+                    <Route
+                        path="/login"
+                        element={
+                            <PublicRoute>
+                                <Login />
+                            </PublicRoute>
+                        }
+                    />
+
+                    {/* REGISTER */}
+
+                    <Route
+                        path="/register"
+                        element={
+                            <PublicRoute>
+                                <Register />
+                            </PublicRoute>
+                        }
+                    />
+
+                    {/* DASHBOARD */}
+
+                    <Route
+                        path="/dashboard"
+                        element={
+                            <ProtectedRoute>
+                                <Dashboard />
+                            </ProtectedRoute>
+                        }
+                    />
+
+                    {/* UNKNOWN ROUTES */}
+
+                    <Route
+                        path="*"
+                        element={
+                            <Navigate
+                                to="/"
+                                replace
+                            />
+                        }
+                    />
+
+                </Routes>
 
             </AuthProvider>
 
         </BrowserRouter>
     );
 }
-
-export default App;

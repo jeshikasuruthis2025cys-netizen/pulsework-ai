@@ -30,6 +30,7 @@ function Register() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [confirmPassword, setConfirmPassword] = useState("");
+    const [role, setRole] = useState("member");
 
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] =
@@ -72,7 +73,8 @@ function Register() {
                 {
                     name: name.trim(),
                     email: email.trim().toLowerCase(),
-                    password
+                    password,
+                    role
                 }
             );
 
@@ -208,6 +210,23 @@ function Register() {
 
                         </div>
 
+                    </div>
+
+                    <div className="form-group">
+                        <label htmlFor="accountRole">Choose Role</label>
+                        <div className="input-wrapper">
+                            <User size={19} aria-hidden="true" />
+                            <select
+                                id="accountRole"
+                                value={role}
+                                onChange={(event) =>
+                                    setRole(event.target.value)
+                                }
+                            >
+                                <option value="member">Member</option>
+                                <option value="manager">Manager</option>
+                            </select>
+                        </div>
                     </div>
 
                     {/* PASSWORD */}

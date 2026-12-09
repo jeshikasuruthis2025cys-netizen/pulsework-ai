@@ -6,28 +6,23 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 
 import {
-    disconnectSession,
-    disconnectUser
+    disconnectUser,
+    disconnectSession
 } from "../socket/index.js";
 
 // =====================================
 // TOKEN SETTINGS
 // =====================================
 
+// For testing only. Change to "15m" after testing.
 const ACCESS_TOKEN_EXPIRY = "15m";
-const REFRESH_TOKEN_DAYS = 7;
 
-// =====================================
-// REFRESH COOKIE OPTIONS
-// =====================================
+const REFRESH_TOKEN_DAYS = 7;
 
 const refreshCookieOptions = {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite:
-        process.env.NODE_ENV === "production"
-            ? "none"
-            : "lax",
+    sameSite: "strict",
     path: "/api/auth",
     maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 };
@@ -44,10 +39,22 @@ const hashToken = (token) => {
 };
 
 // =====================================
+// PUBLIC USER DATA
+// =====================================
+
+const getPublicUser = (user) => ({
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role
+});
+
+// =====================================
 // GENERATE ACCESS TOKEN
 // =====================================
 
 const generateAccessToken = (user, sessionId) => {
+
     return jwt.sign(
         {
             id: user._id.toString(),
@@ -69,6 +76,7 @@ const generateAccessToken = (user, sessionId) => {
 // =====================================
 
 const generateRefreshToken = (user, sessionId) => {
+
     return jwt.sign(
         {
             id: user._id.toString(),
@@ -88,6 +96,7 @@ const generateRefreshToken = (user, sessionId) => {
 // =====================================
 
 const createSession = async (user, req, res) => {
+
     const expiresAt = new Date(
         Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
     );
@@ -122,38 +131,50 @@ const createSession = async (user, req, res) => {
 };
 
 // =====================================
-// REGISTER
+// REGISTER (MEMBER OR MANAGER)
 // =====================================
 
 export const registerUser = async (req, res) => {
+
     try {
-        const {
-            name,
-            email,
-            password,
-            role = "member"
-        } = req.body;
 
-        const normalizedEmail = email.trim().toLowerCase();
+        const { name, email, password } = req.body;
 
-        if (!["admin", "manager", "member"].includes(role)) {
+        if (
+            typeof name !== "string" ||
+            typeof email !== "string" ||
+            typeof password !== "string"
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "Choose a valid account role."
+                message: "Name, email and password are required."
             });
         }
 
-        if (role === "admin") {
-            const existingAdmin = await User.exists({
-                role: "admin"
-            });
+        const normalizedName = name.trim();
+        const normalizedEmail = email.trim().toLowerCase();
 
-            if (existingAdmin) {
-                return res.status(403).json({
-                    success: false,
-                    message: "An Admin already exists. Ask an Admin to create another account."
-                });
-            }
+        if (normalizedName.length < 2) {
+            return res.status(400).json({
+                success: false,
+                message: "Name must contain at least 2 characters."
+            });
+        }
+
+        if (
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Enter a valid email address."
+            });
+        }
+
+        if (password.length < 8) {
+            return res.status(400).json({
+                success: false,
+                message: "Password must contain at least 8 characters."
+            });
         }
 
         const existingUser = await User.findOne({
@@ -169,39 +190,43 @@ export const registerUser = async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 12);
 
+        // ROLE SELECTION
+        // Public sign-up allows "member" or "manager" only
+        // (registerSchema rejects anything else, so "admin" can never
+        // be self-registered - create admins directly in the database).
+
+        const assignedRole =
+            req.body.role === "manager" ? "manager" : "member";
+
         const user = await User.create({
-            name: name.trim(),
+            name: normalizedName,
             email: normalizedEmail,
             password: hashedPassword,
-            role,
+            role: assignedRole,
             isActive: true,
             tokenVersion: 0
         });
 
         return res.status(201).json({
             success: true,
-            message: `${role.charAt(0).toUpperCase()}${role.slice(1)} registration successful.`,
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role
-            }
+            message: "Registration successful.",
+            user: getPublicUser(user)
         });
 
     } catch (error) {
+
         console.error("REGISTER ERROR:", error);
 
         if (error.code === 11000) {
             return res.status(409).json({
                 success: false,
-                message: "Email already registered. Please login."
+                message: "Email already registered."
             });
         }
 
         return res.status(500).json({
             success: false,
-            message: "Registration failed"
+            message: "Registration failed."
         });
     }
 };
@@ -211,13 +236,20 @@ export const registerUser = async (req, res) => {
 // =====================================
 
 export const loginUser = async (req, res) => {
+
     try {
+
         const { email, password } = req.body;
 
-        if (!email || !password) {
+        if (
+            typeof email !== "string" ||
+            typeof password !== "string" ||
+            !email.trim() ||
+            !password
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "Email and password are required"
+                message: "Email and password are required."
             });
         }
 
@@ -225,7 +257,7 @@ export const loginUser = async (req, res) => {
 
         const user = await User.findOne({
             email: normalizedEmail
-        }).select("+password");
+        }).select("+password +tokenVersion");
 
         const passwordMatch = user?.password
             ? await bcrypt.compare(password, user.password)
@@ -234,7 +266,16 @@ export const loginUser = async (req, res) => {
         if (!user || !user.isActive || !passwordMatch) {
             return res.status(401).json({
                 success: false,
-                message: "Invalid email or password"
+                message: "Invalid email or password."
+            });
+        }
+
+        if (
+            !["admin", "manager", "member"].includes(user.role)
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "Account has an invalid role."
             });
         }
 
@@ -251,22 +292,18 @@ export const loginUser = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Login successful",
+            message: "Login successful.",
             accessToken,
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                role: user.role
-            }
+            user: getPublicUser(user)
         });
 
     } catch (error) {
+
         console.error("LOGIN ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Login failed"
+            message: "Login failed."
         });
     }
 };
@@ -276,13 +313,15 @@ export const loginUser = async (req, res) => {
 // =====================================
 
 export const refreshAccessToken = async (req, res) => {
+
     try {
+
         const refreshToken = req.cookies?.pulseworks_refresh;
 
         if (!refreshToken) {
             return res.status(401).json({
                 success: false,
-                message: "Refresh token missing"
+                message: "Refresh token missing."
             });
         }
 
@@ -294,10 +333,14 @@ export const refreshAccessToken = async (req, res) => {
             }
         );
 
-        if (decoded.type !== "refresh") {
+        if (
+            decoded.type !== "refresh" ||
+            !decoded.id ||
+            !decoded.sid
+        ) {
             return res.status(401).json({
                 success: false,
-                message: "Invalid refresh token"
+                message: "Invalid refresh token."
             });
         }
 
@@ -316,16 +359,17 @@ export const refreshAccessToken = async (req, res) => {
         ) {
             return res.status(401).json({
                 success: false,
-                message: "Session expired or revoked"
+                message: "Session expired or revoked."
             });
         }
 
-        const user = await User.findById(decoded.id);
+        const user = await User.findById(decoded.id)
+            .select("+tokenVersion");
 
         if (!user || !user.isActive) {
             return res.status(401).json({
                 success: false,
-                message: "Account unavailable"
+                message: "Account unavailable."
             });
         }
 
@@ -349,17 +393,19 @@ export const refreshAccessToken = async (req, res) => {
             session._id.toString()
         );
 
-        return res.json({
+        return res.status(200).json({
             success: true,
-            accessToken
+            accessToken,
+            user: getPublicUser(user)
         });
 
     } catch (error) {
-        console.error("REFRESH ERROR:", error);
+
+        console.error("REFRESH ERROR:", error.message);
 
         return res.status(401).json({
             success: false,
-            message: "Refresh token invalid or expired"
+            message: "Refresh token invalid or expired."
         });
     }
 };
@@ -369,11 +415,15 @@ export const refreshAccessToken = async (req, res) => {
 // =====================================
 
 export const logoutUser = async (req, res) => {
+
     try {
+
         const refreshToken = req.cookies?.pulseworks_refresh;
 
         if (refreshToken) {
+
             try {
+
                 const decoded = jwt.verify(
                     refreshToken,
                     process.env.REFRESH_TOKEN_SECRET,
@@ -402,6 +452,20 @@ export const logoutUser = async (req, res) => {
             }
         }
 
+        // Always revoke the session that owns this access token,
+        // even if the refresh cookie was missing, then close its sockets.
+        await Session.updateOne(
+            {
+                _id: req.user.sessionId,
+                user: req.user.id
+            },
+            {
+                $set: {
+                    revokedAt: new Date()
+                }
+            }
+        );
+
         disconnectSession(req.user.sessionId);
 
         res.clearCookie(
@@ -411,25 +475,28 @@ export const logoutUser = async (req, res) => {
 
         return res.json({
             success: true,
-            message: "Logout successful"
+            message: "Logout successful."
         });
 
     } catch (error) {
+
         console.error("LOGOUT ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Logout failed"
+            message: "Logout failed."
         });
     }
 };
 
 // =====================================
-// LOGOUT ALL DEVICES
+// LOGOUT ALL SESSIONS
 // =====================================
 
 export const logoutAllSessions = async (req, res) => {
+
     try {
+
         await Session.updateMany(
             {
                 user: req.user.id,
@@ -457,15 +524,16 @@ export const logoutAllSessions = async (req, res) => {
 
         return res.json({
             success: true,
-            message: "All sessions revoked successfully"
+            message: "All sessions revoked successfully."
         });
 
     } catch (error) {
+
         console.error("LOGOUT ALL ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Logout failed"
+            message: "Logout failed."
         });
     }
 };
@@ -475,16 +543,29 @@ export const logoutAllSessions = async (req, res) => {
 // =====================================
 
 export const updatePassword = async (req, res) => {
+
     try {
+
         const { currentPassword, newPassword } = req.body;
 
+        if (
+            typeof currentPassword !== "string" ||
+            typeof newPassword !== "string" ||
+            newPassword.length < 8
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "A new password of at least 8 characters is required."
+            });
+        }
+
         const user = await User.findById(req.user.id)
-            .select("+password");
+            .select("+password +tokenVersion");
 
         if (!user) {
             return res.status(404).json({
                 success: false,
-                message: "User not found"
+                message: "User not found."
             });
         }
 
@@ -496,14 +577,14 @@ export const updatePassword = async (req, res) => {
         if (!passwordMatch) {
             return res.status(400).json({
                 success: false,
-                message: "Current password is incorrect"
+                message: "Current password is incorrect."
             });
         }
 
         if (currentPassword === newPassword) {
             return res.status(400).json({
                 success: false,
-                message: "New password must be different"
+                message: "New password must be different."
             });
         }
 
@@ -538,11 +619,12 @@ export const updatePassword = async (req, res) => {
         });
 
     } catch (error) {
+
         console.error("UPDATE PASSWORD ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Password update failed"
+            message: "Password update failed."
         });
     }
 };
@@ -552,8 +634,17 @@ export const updatePassword = async (req, res) => {
 // =====================================
 
 export const forgotPassword = async (req, res) => {
+
     try {
+
         const { email } = req.body;
+
+        if (typeof email !== "string" || !email.trim()) {
+            return res.status(400).json({
+                success: false,
+                message: "Email is required."
+            });
+        }
 
         const user = await User.findOne({
             email: email.trim().toLowerCase()
@@ -569,18 +660,21 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
-        const resetToken = crypto.randomBytes(32).toString("hex");
+        const resetToken = crypto
+            .randomBytes(32)
+            .toString("hex");
 
         user.resetPasswordToken = hashToken(resetToken);
 
         user.resetPasswordExpires =
-            Date.now() + 15 * 60 * 1000;
+            new Date(Date.now() + 15 * 60 * 1000);
 
         await user.save();
 
         return res.json({
             success: true,
             message: genericMessage,
+
             ...(process.env.NODE_ENV !== "production"
                 ? {
                     developmentResetToken: resetToken
@@ -589,11 +683,12 @@ export const forgotPassword = async (req, res) => {
         });
 
     } catch (error) {
+
         console.error("FORGOT PASSWORD ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Password reset request failed"
+            message: "Password reset request failed."
         });
     }
 };
@@ -603,20 +698,33 @@ export const forgotPassword = async (req, res) => {
 // =====================================
 
 export const resetPassword = async (req, res) => {
+
     try {
+
         const { token, newPassword } = req.body;
+
+        if (
+            typeof token !== "string" ||
+            typeof newPassword !== "string" ||
+            newPassword.length < 8
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "A valid reset token and password of at least 8 characters are required."
+            });
+        }
 
         const user = await User.findOne({
             resetPasswordToken: hashToken(token),
             resetPasswordExpires: {
                 $gt: new Date()
             }
-        }).select("+password");
+        }).select("+password +tokenVersion");
 
         if (!user || !user.isActive) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid or expired reset token"
+                message: "Invalid or expired reset token."
             });
         }
 
@@ -624,8 +732,8 @@ export const resetPassword = async (req, res) => {
 
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
 
-        user.resetPasswordToken = null;
-        user.resetPasswordExpires = null;
+        user.resetPasswordToken = undefined;
+        user.resetPasswordExpires = undefined;
 
         await user.save();
 
@@ -641,8 +749,6 @@ export const resetPassword = async (req, res) => {
             }
         );
 
-        disconnectUser(user._id.toString());
-
         res.clearCookie(
             "pulseworks_refresh",
             refreshCookieOptions
@@ -654,21 +760,24 @@ export const resetPassword = async (req, res) => {
         });
 
     } catch (error) {
+
         console.error("RESET PASSWORD ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Password reset failed"
+            message: "Password reset failed."
         });
     }
 };
 
 // =====================================
-// VIEW ACTIVE SESSIONS
+// GET ACTIVE SESSIONS
 // =====================================
 
 export const getSessions = async (req, res) => {
+
     try {
+
         const sessions = await Session.find({
             user: req.user.id,
             revokedAt: null,
@@ -687,11 +796,12 @@ export const getSessions = async (req, res) => {
         });
 
     } catch (error) {
+
         console.error("GET SESSIONS ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Unable to retrieve sessions"
+            message: "Unable to retrieve sessions."
         });
     }
 };
@@ -701,7 +811,9 @@ export const getSessions = async (req, res) => {
 // =====================================
 
 export const revokeSession = async (req, res) => {
+
     try {
+
         const session = await Session.findOneAndUpdate(
             {
                 _id: req.params.sessionId,
@@ -721,29 +833,30 @@ export const revokeSession = async (req, res) => {
         if (!session) {
             return res.status(404).json({
                 success: false,
-                message: "Session not found"
+                message: "Session not found."
             });
         }
 
-        disconnectSession(session._id.toString());
+        disconnectSession(req.params.sessionId);
 
         return res.json({
             success: true,
-            message: "Session revoked successfully"
+            message: "Session revoked successfully."
         });
 
     } catch (error) {
+
         console.error("REVOKE SESSION ERROR:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Unable to revoke session"
+            message: "Unable to revoke session."
         });
     }
 };
 
 // =====================================
-// EXPORT ALIASES
+// ROUTE COMPATIBILITY EXPORTS
 // =====================================
 
 export {

@@ -2,13 +2,7 @@ import mongoose from "mongoose";
 
 const notificationSchema = new mongoose.Schema(
     {
-        // Who receives this notification
-        user: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "User",
-            required: true,
-            index: true
-        },
+        user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
 
         type: {
             type: String,
@@ -26,17 +20,8 @@ const notificationSchema = new mongoose.Schema(
         title: { type: String, required: true, maxlength: 200 },
         message: { type: String, default: "", maxlength: 500 },
 
-        task: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "Task",
-            default: null
-        },
-
-        actor: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "User",
-            default: null
-        },
+        task: { type: mongoose.Schema.Types.ObjectId, ref: "Task", default: null },
+        actor: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 
         isRead: { type: Boolean, default: false }
     },
@@ -45,10 +30,7 @@ const notificationSchema = new mongoose.Schema(
 
 notificationSchema.index({ user: 1, isRead: 1, createdAt: -1 });
 
-// Auto-delete notifications after 60 days
-notificationSchema.index(
-    { createdAt: 1 },
-    { expireAfterSeconds: 60 * 24 * 60 * 60 }
-);
+// Auto-delete after 60 days
+notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 24 * 60 * 60 });
 
 export default mongoose.model("Notification", notificationSchema);

@@ -495,7 +495,8 @@
     flex: 0 0 auto;
 }
 
-.input-wrapper input {
+.input-wrapper input,
+.input-wrapper select {
     width: 100%;
     min-width: 0;
     height: 48px;
@@ -505,6 +506,11 @@
     background: transparent;
     color: #28372f;
     font-size: 13px;
+}
+
+.input-wrapper select {
+    appearance: none;
+    cursor: pointer;
 }
 
 .input-wrapper input::placeholder {
