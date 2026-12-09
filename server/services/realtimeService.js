@@ -5,7 +5,7 @@ import {
     emitToManagers,
     emitToAudience,
     disconnectUser
-} from "../socket/index.js";
+} from "../sockets/index.js";
 
 const idOf = (value) => {
     if (!value) return null;
