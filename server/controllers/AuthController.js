@@ -4,6 +4,7 @@ import Session from "../models/Session.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+
 import {
     disconnectSession,
     disconnectUser
@@ -14,13 +15,19 @@ import {
 // =====================================
 
 const ACCESS_TOKEN_EXPIRY = "15m";
-
 const REFRESH_TOKEN_DAYS = 7;
+
+// =====================================
+// REFRESH COOKIE OPTIONS
+// =====================================
 
 const refreshCookieOptions = {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
+    sameSite:
+        process.env.NODE_ENV === "production"
+            ? "none"
+            : "lax",
     path: "/api/auth",
     maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 };
@@ -137,7 +144,9 @@ export const registerUser = async (req, res) => {
         }
 
         if (role === "admin") {
-            const existingAdmin = await User.exists({ role: "admin" });
+            const existingAdmin = await User.exists({
+                role: "admin"
+            });
 
             if (existingAdmin) {
                 return res.status(403).json({
@@ -280,7 +289,9 @@ export const refreshAccessToken = async (req, res) => {
         const decoded = jwt.verify(
             refreshToken,
             process.env.REFRESH_TOKEN_SECRET,
-            { algorithms: ["HS256"] }
+            {
+                algorithms: ["HS256"]
+            }
         );
 
         if (decoded.type !== "refresh") {
@@ -294,7 +305,9 @@ export const refreshAccessToken = async (req, res) => {
             _id: decoded.sid,
             user: decoded.id,
             revokedAt: null,
-            expiresAt: { $gt: new Date() }
+            expiresAt: {
+                $gt: new Date()
+            }
         }).select("+refreshTokenHash");
 
         if (
@@ -364,7 +377,9 @@ export const logoutUser = async (req, res) => {
                 const decoded = jwt.verify(
                     refreshToken,
                     process.env.REFRESH_TOKEN_SECRET,
-                    { algorithms: ["HS256"] }
+                    {
+                        algorithms: ["HS256"]
+                    }
                 );
 
                 await Session.updateOne(
@@ -380,7 +395,10 @@ export const logoutUser = async (req, res) => {
                 );
 
             } catch (error) {
-                console.error("LOGOUT TOKEN ERROR:", error.message);
+                console.error(
+                    "LOGOUT TOKEN ERROR:",
+                    error.message
+                );
             }
         }
 
@@ -425,8 +443,11 @@ export const logoutAllSessions = async (req, res) => {
         );
 
         await User.findByIdAndUpdate(req.user.id, {
-            $inc: { tokenVersion: 1 }
+            $inc: {
+                tokenVersion: 1
+            }
         });
+
         disconnectUser(req.user.id);
 
         res.clearCookie(
@@ -487,6 +508,7 @@ export const updatePassword = async (req, res) => {
         }
 
         user.password = await bcrypt.hash(newPassword, 12);
+
         user.tokenVersion = (user.tokenVersion ?? 0) + 1;
 
         await user.save();
@@ -502,6 +524,7 @@ export const updatePassword = async (req, res) => {
                 }
             }
         );
+
         disconnectUser(user._id.toString());
 
         res.clearCookie(
@@ -559,7 +582,9 @@ export const forgotPassword = async (req, res) => {
             success: true,
             message: genericMessage,
             ...(process.env.NODE_ENV !== "production"
-                ? { developmentResetToken: resetToken }
+                ? {
+                    developmentResetToken: resetToken
+                }
                 : {})
         });
 
@@ -583,7 +608,9 @@ export const resetPassword = async (req, res) => {
 
         const user = await User.findOne({
             resetPasswordToken: hashToken(token),
-            resetPasswordExpires: { $gt: new Date() }
+            resetPasswordExpires: {
+                $gt: new Date()
+            }
         }).select("+password");
 
         if (!user || !user.isActive) {
@@ -613,6 +640,7 @@ export const resetPassword = async (req, res) => {
                 }
             }
         );
+
         disconnectUser(user._id.toString());
 
         res.clearCookie(
@@ -644,10 +672,14 @@ export const getSessions = async (req, res) => {
         const sessions = await Session.find({
             user: req.user.id,
             revokedAt: null,
-            expiresAt: { $gt: new Date() }
+            expiresAt: {
+                $gt: new Date()
+            }
         })
             .select("-refreshTokenHash")
-            .sort({ createdAt: -1 });
+            .sort({
+                createdAt: -1
+            });
 
         return res.json({
             success: true,
@@ -709,6 +741,10 @@ export const revokeSession = async (req, res) => {
         });
     }
 };
+
+// =====================================
+// EXPORT ALIASES
+// =====================================
 
 export {
     registerUser as register,
