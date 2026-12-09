@@ -1,7 +1,19 @@
 import axios from "axios";
 
+// =====================================
+// API BASE URL
+// =====================================
+
+const ENV_API_URL = import.meta.env.VITE_API_URL;
+
+const API_BASE_URL = ENV_API_URL
+    ? ENV_API_URL.replace(/\/+$/, "").endsWith("/api")
+        ? ENV_API_URL.replace(/\/+$/, "")
+        : `${ENV_API_URL.replace(/\/+$/, "")}/api`
+    : "http://localhost:5000/api";
+
 const API = axios.create({
-    baseURL: "http://localhost:5000/api",
+    baseURL: API_BASE_URL,
     withCredentials: true
 });
 
@@ -29,25 +41,16 @@ export const getAccessToken = () => {
 
 API.interceptors.request.use(
     (config) => {
-
-        // Add access token
         if (accessToken) {
-            config.headers.Authorization =
-                `Bearer ${accessToken}`;
+            config.headers.Authorization = `Bearer ${accessToken}`;
         }
 
-        // Let Axios/browser set the correct
-        // multipart boundary for FormData.
         if (
             typeof FormData !== "undefined" &&
             config.data instanceof FormData
         ) {
-            if (config.headers?.delete) {
-                config.headers.delete("Content-Type");
-            } else {
-                delete config.headers["Content-Type"];
-                delete config.headers["content-type"];
-            }
+            delete config.headers["Content-Type"];
+            delete config.headers["content-type"];
         }
 
         return config;
@@ -65,7 +68,6 @@ API.interceptors.response.use(
     (response) => response,
 
     async (error) => {
-
         const originalRequest = error.config;
 
         if (
@@ -76,35 +78,27 @@ API.interceptors.response.use(
             !originalRequest.url?.includes("/auth/register") &&
             !originalRequest.url?.includes("/auth/refresh")
         ) {
-
             originalRequest._retry = true;
 
             try {
-
                 if (!refreshPromise) {
-
                     refreshPromise = axios.post(
-                        "http://localhost:5000/api/auth/refresh",
+                        `${API.defaults.baseURL}/auth/refresh`,
                         {},
                         {
                             withCredentials: true
                         }
                     )
                     .then((response) => {
-
-                        const newToken =
-                            response.data.accessToken;
+                        const newToken = response.data.accessToken;
 
                         if (!newToken) {
-                            throw new Error(
-                                "Access token missing"
-                            );
+                            throw new Error("Access token missing");
                         }
 
                         setAccessToken(newToken);
 
                         return newToken;
-
                     })
                     .finally(() => {
                         refreshPromise = null;
@@ -113,20 +107,22 @@ API.interceptors.response.use(
 
                 const newToken = await refreshPromise;
 
+                originalRequest.headers =
+                    originalRequest.headers || {};
+
                 originalRequest.headers.Authorization =
                     `Bearer ${newToken}`;
 
                 return API(originalRequest);
 
             } catch (refreshError) {
-
                 clearAccessToken();
 
                 localStorage.removeItem("pulseworksUser");
+                localStorage.removeItem("pulseworksAccessToken");
+                localStorage.removeItem("pulseworksToken");
 
-            if (typeof window !== "undefined") {
                 window.dispatchEvent(new Event("auth:expired"));
-            }
 
                 return Promise.reject(refreshError);
             }
