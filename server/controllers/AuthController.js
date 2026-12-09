@@ -8,7 +8,7 @@ import crypto from "crypto";
 import {
     disconnectUser,
     disconnectSession
-} from "../socket/index.js";
+} from "../sockets/index.js";
 
 // =====================================
 // TOKEN SETTINGS
@@ -19,10 +19,12 @@ const ACCESS_TOKEN_EXPIRY = "15m";
 
 const REFRESH_TOKEN_DAYS = 7;
 
+const isProduction = process.env.NODE_ENV === "production";
+
 const refreshCookieOptions = {
     httpOnly: true,
-    secure: true,
-    sameSite: "none",
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
     path: "/api/auth",
     maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 };
