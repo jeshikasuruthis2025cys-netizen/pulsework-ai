@@ -76,7 +76,7 @@ function ResetPassword() {
             setLoading(true);
 
             const response = await API.post(
-                "/auth/reset-password",
+                `/auth/reset-password/${encodeURIComponent(token)}`,
                 {
                     token,
                     newPassword: password

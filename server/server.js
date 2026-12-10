@@ -18,6 +18,7 @@ import AdminRoutes from "./routes/AdminRoutes.js";
 import UploadRoutes from "./routes/UploadRoutes.js";
 import AIChatRoutes from "./routes/AIChatRoutes.js";
 import NotificationRoutes from "./routes/NotificationRoutes.js";
+import ActivityRoutes from "./routes/ActivityRoutes.js";
 
 // Socket.IO
 import { initSocket } from "./socket/index.js";
@@ -107,7 +108,10 @@ app.use(
 
 app.use(cookieParser());
 
-app.use(morgan("dev"));
+// Keep the test output clean
+if (process.env.NODE_ENV !== "test") {
+    app.use(morgan("dev"));
+}
 
 // =====================================
 // HEALTH CHECK
@@ -161,6 +165,9 @@ app.use("/api/ai-chat", AIChatRoutes);
 
 // Notifications (own notifications only)
 app.use("/api/notifications", NotificationRoutes);
+
+// Team activity feed (manager only)
+app.use("/api/activity", ActivityRoutes);
 
 // =====================================
 // 404 HANDLER
@@ -303,6 +310,7 @@ const startServer = async () => {
             console.log("/api/upload");
             console.log("/api/ai-chat");
             console.log("/api/notifications");
+            console.log("/api/activity");
             console.log("Socket.IO  : enabled");
             console.log("===================================");
 
@@ -322,6 +330,10 @@ const startServer = async () => {
 // START SERVER
 // =====================================
 
-startServer();
+// Tests (supertest) import the app and manage their own database,
+// so the server must not auto-start when NODE_ENV=test.
+if (process.env.NODE_ENV !== "test") {
+    startServer();
+}
 
 export default app;
