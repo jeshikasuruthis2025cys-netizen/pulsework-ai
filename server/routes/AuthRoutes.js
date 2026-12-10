@@ -60,12 +60,17 @@ router.post(
     forgotPassword
 );
 
+// The client sends { token, newPassword } in the body to this URL
 router.post(
     "/reset-password",
     validateMiddleware(resetPasswordSchema),
     resetPassword
 );
 
+// Older URL form, kept so nothing else breaks
+router.post("/reset-password/:token", resetPassword);
+
+// Older URL form, kept so nothing else breaks
 router.post("/reset-password/:token", resetPassword);
 
 // =====================================

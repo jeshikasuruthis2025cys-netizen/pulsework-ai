@@ -4,11 +4,12 @@ import Session from "../models/Session.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import nodemailer from "nodemailer";
 
 import {
     disconnectUser,
     disconnectSession
-} from "../sockets/index.js";
+} from "../socket/index.js";
 
 // =====================================
 // TOKEN SETTINGS
@@ -19,13 +20,22 @@ const REFRESH_TOKEN_DAYS = 7;
 
 const isProduction = process.env.NODE_ENV === "production";
 
-const refreshCookieOptions = {
+const baseCookieOptions = {
     httpOnly: true,
     secure: isProduction,
     sameSite: isProduction ? "none" : "lax",
-    path: "/api/auth",
+    path: "/api/auth"
+};
+
+// Used when SETTING the refresh cookie
+const refreshCookieOptions = {
+    ...baseCookieOptions,
     maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
 };
+
+// Used when CLEARING the cookie.
+// Express deprecates passing maxAge to clearCookie.
+const clearCookieOptions = baseCookieOptions;
 
 // =====================================
 // HASH TOKEN
@@ -454,7 +464,7 @@ export const logoutUser = async (req, res) => {
 
         res.clearCookie(
             "pulseworks_refresh",
-            refreshCookieOptions
+            clearCookieOptions
         );
 
         return res.json({
@@ -500,7 +510,7 @@ export const logoutAllSessions = async (req, res) => {
 
         res.clearCookie(
             "pulseworks_refresh",
-            refreshCookieOptions
+            clearCookieOptions
         );
 
         return res.json({
@@ -588,7 +598,7 @@ export const updatePassword = async (req, res) => {
 
         res.clearCookie(
             "pulseworks_refresh",
-            refreshCookieOptions
+            clearCookieOptions
         );
 
         return res.json({
@@ -621,6 +631,31 @@ export const forgotPassword = async (req, res) => {
             });
         }
 
+        const productionMode = process.env.NODE_ENV === "production";
+        const smtpHost = process.env.SMTP_HOST;
+        const smtpUser = process.env.SMTP_USER;
+        const smtpPass = process.env.SMTP_PASS;
+        const smtpPort = Number(process.env.SMTP_PORT || 587);
+        const clientUrl = process.env.CLIENT_URL;
+
+        if (
+            productionMode &&
+            (
+                !smtpHost ||
+                !smtpUser ||
+                !smtpPass ||
+                !clientUrl ||
+                !Number.isInteger(smtpPort) ||
+                smtpPort < 1 ||
+                smtpPort > 65535
+            )
+        ) {
+            return res.status(503).json({
+                success: false,
+                message: "Password reset email is unavailable. Please contact support."
+            });
+        }
+
         const user = await User.findOne({
             email: email.trim().toLowerCase()
         });
@@ -645,6 +680,44 @@ export const forgotPassword = async (req, res) => {
             new Date(Date.now() + 15 * 60 * 1000);
 
         await user.save();
+
+        if (productionMode) {
+            const resetUrl =
+                `${clientUrl.replace(/\/+$/, "")}/reset-password?token=${encodeURIComponent(resetToken)}`;
+            const transporter = nodemailer.createTransport({
+                host: smtpHost,
+                port: smtpPort,
+                secure:
+                    process.env.SMTP_SECURE === "true" ||
+                    smtpPort === 465,
+                auth: {
+                    user: smtpUser,
+                    pass: smtpPass
+                }
+            });
+
+            try {
+                await transporter.sendMail({
+                    from: process.env.SMTP_FROM || smtpUser,
+                    to: user.email,
+                    subject: "Reset your PulseWorks AI password",
+                    text:
+                        `Use the following link to reset your password. ` +
+                        `This link expires in 15 minutes:\n\n${resetUrl}`
+                });
+            } catch (emailError) {
+                console.error("PASSWORD RESET EMAIL ERROR:", emailError);
+
+                user.resetPasswordToken = undefined;
+                user.resetPasswordExpires = undefined;
+                await user.save();
+
+                return res.status(503).json({
+                    success: false,
+                    message: "Unable to send password reset email. Please try again later."
+                });
+            }
+        }
 
         return res.json({
             success: true,
@@ -722,9 +795,12 @@ export const resetPassword = async (req, res) => {
             }
         );
 
+        // Close any open live connections of this user right away
+        disconnectUser(user._id.toString());
+
         res.clearCookie(
             "pulseworks_refresh",
-            refreshCookieOptions
+            clearCookieOptions
         );
 
         return res.json({

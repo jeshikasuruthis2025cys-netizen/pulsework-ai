@@ -129,6 +129,45 @@ describe("Auth: register, login, role security", () => {
         assert.equal(res.status, 401);
     });
 
+    it("forgot-password then reset-password lets the user log in with the new password", async () => {
+        const { email, password } = await createUser();
+
+        const forgot = await request(app)
+            .post("/api/auth/forgot-password")
+            .send({ email });
+
+        assert.equal(forgot.status, 200);
+        assert.ok(forgot.body.developmentResetToken);
+
+        const reset = await request(app)
+            .post("/api/auth/reset-password")
+            .send({
+                token: forgot.body.developmentResetToken,
+                newPassword: "NewPass@12345x"
+            });
+
+        assert.equal(reset.status, 200);
+
+        const oldLogin = await request(app)
+            .post("/api/auth/login")
+            .send({ email, password });
+
+        const newLogin = await request(app)
+            .post("/api/auth/login")
+            .send({ email, password: "NewPass@12345x" });
+
+        assert.equal(oldLogin.status, 401);
+        assert.equal(newLogin.status, 200);
+    });
+
+    it("rejects an invalid reset token", async () => {
+        const res = await request(app)
+            .post("/api/auth/reset-password")
+            .send({ token: "not-a-real-token", newPassword: "NewPass@12345x" });
+
+        assert.equal(res.status, 400);
+    });
+
     it("blocks protected routes without a token", async () => {
         const res = await request(app).get("/api/tasks");
 
