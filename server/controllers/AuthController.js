@@ -14,9 +14,7 @@ import {
 // TOKEN SETTINGS
 // =====================================
 
-// For testing only. Change to "15m" after testing.
 const ACCESS_TOKEN_EXPIRY = "15m";
-
 const REFRESH_TOKEN_DAYS = 7;
 
 const isProduction = process.env.NODE_ENV === "production";
@@ -56,7 +54,6 @@ const getPublicUser = (user) => ({
 // =====================================
 
 const generateAccessToken = (user, sessionId) => {
-
     return jwt.sign(
         {
             id: user._id.toString(),
@@ -78,7 +75,6 @@ const generateAccessToken = (user, sessionId) => {
 // =====================================
 
 const generateRefreshToken = (user, sessionId) => {
-
     return jwt.sign(
         {
             id: user._id.toString(),
@@ -98,7 +94,6 @@ const generateRefreshToken = (user, sessionId) => {
 // =====================================
 
 const createSession = async (user, req, res) => {
-
     const expiresAt = new Date(
         Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
     );
@@ -133,14 +128,12 @@ const createSession = async (user, req, res) => {
 };
 
 // =====================================
-// REGISTER (MEMBER OR MANAGER)
+// REGISTER USER
 // =====================================
 
 export const registerUser = async (req, res) => {
-
     try {
-
-        const { name, email, password } = req.body;
+        const { name, email, password, role } = req.body;
 
         if (
             typeof name !== "string" ||
@@ -163,9 +156,7 @@ export const registerUser = async (req, res) => {
             });
         }
 
-        if (
-            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
-        ) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
             return res.status(400).json({
                 success: false,
                 message: "Enter a valid email address."
@@ -176,6 +167,18 @@ export const registerUser = async (req, res) => {
             return res.status(400).json({
                 success: false,
                 message: "Password must contain at least 8 characters."
+            });
+        }
+
+        // Public registration only allows member and manager.
+        // Admin accounts cannot be created through public registration.
+
+        const requestedRole = role ?? "member";
+
+        if (!["member", "manager"].includes(requestedRole)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid role. Only member and manager registration is allowed."
             });
         }
 
@@ -192,19 +195,11 @@ export const registerUser = async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 12);
 
-        // ROLE SELECTION
-        // Public sign-up allows "member" or "manager" only
-        // (registerSchema rejects anything else, so "admin" can never
-        // be self-registered - create admins directly in the database).
-
-        const assignedRole =
-            req.body.role === "manager" ? "manager" : "member";
-
         const user = await User.create({
             name: normalizedName,
             email: normalizedEmail,
             password: hashedPassword,
-            role: assignedRole,
+            role: requestedRole,
             isActive: true,
             tokenVersion: 0
         });
@@ -216,7 +211,6 @@ export const registerUser = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("REGISTER ERROR:", error);
 
         if (error.code === 11000) {
@@ -234,13 +228,11 @@ export const registerUser = async (req, res) => {
 };
 
 // =====================================
-// LOGIN
+// LOGIN USER
 // =====================================
 
 export const loginUser = async (req, res) => {
-
     try {
-
         const { email, password } = req.body;
 
         if (
@@ -272,9 +264,7 @@ export const loginUser = async (req, res) => {
             });
         }
 
-        if (
-            !["admin", "manager", "member"].includes(user.role)
-        ) {
+        if (!["admin", "manager", "member"].includes(user.role)) {
             return res.status(403).json({
                 success: false,
                 message: "Account has an invalid role."
@@ -300,7 +290,6 @@ export const loginUser = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("LOGIN ERROR:", error);
 
         return res.status(500).json({
@@ -315,9 +304,7 @@ export const loginUser = async (req, res) => {
 // =====================================
 
 export const refreshAccessToken = async (req, res) => {
-
     try {
-
         const refreshToken = req.cookies?.pulseworks_refresh;
 
         if (!refreshToken) {
@@ -402,7 +389,6 @@ export const refreshAccessToken = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("REFRESH ERROR:", error.message);
 
         return res.status(401).json({
@@ -413,19 +399,15 @@ export const refreshAccessToken = async (req, res) => {
 };
 
 // =====================================
-// LOGOUT
+// LOGOUT USER
 // =====================================
 
 export const logoutUser = async (req, res) => {
-
     try {
-
         const refreshToken = req.cookies?.pulseworks_refresh;
 
         if (refreshToken) {
-
             try {
-
                 const decoded = jwt.verify(
                     refreshToken,
                     process.env.REFRESH_TOKEN_SECRET,
@@ -454,8 +436,8 @@ export const logoutUser = async (req, res) => {
             }
         }
 
-        // Always revoke the session that owns this access token,
-        // even if the refresh cookie was missing, then close its sockets.
+        // Revoke the session associated with the access token.
+
         await Session.updateOne(
             {
                 _id: req.user.sessionId,
@@ -481,7 +463,6 @@ export const logoutUser = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("LOGOUT ERROR:", error);
 
         return res.status(500).json({
@@ -496,9 +477,7 @@ export const logoutUser = async (req, res) => {
 // =====================================
 
 export const logoutAllSessions = async (req, res) => {
-
     try {
-
         await Session.updateMany(
             {
                 user: req.user.id,
@@ -530,7 +509,6 @@ export const logoutAllSessions = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("LOGOUT ALL ERROR:", error);
 
         return res.status(500).json({
@@ -545,9 +523,7 @@ export const logoutAllSessions = async (req, res) => {
 // =====================================
 
 export const updatePassword = async (req, res) => {
-
     try {
-
         const { currentPassword, newPassword } = req.body;
 
         if (
@@ -621,7 +597,6 @@ export const updatePassword = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("UPDATE PASSWORD ERROR:", error);
 
         return res.status(500).json({
@@ -636,9 +611,7 @@ export const updatePassword = async (req, res) => {
 // =====================================
 
 export const forgotPassword = async (req, res) => {
-
     try {
-
         const { email } = req.body;
 
         if (typeof email !== "string" || !email.trim()) {
@@ -685,7 +658,6 @@ export const forgotPassword = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("FORGOT PASSWORD ERROR:", error);
 
         return res.status(500).json({
@@ -700,9 +672,7 @@ export const forgotPassword = async (req, res) => {
 // =====================================
 
 export const resetPassword = async (req, res) => {
-
     try {
-
         const token = req.params.token || req.body.token;
         const { newPassword } = req.body;
 
@@ -763,7 +733,6 @@ export const resetPassword = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("RESET PASSWORD ERROR:", error);
 
         return res.status(500).json({
@@ -778,9 +747,7 @@ export const resetPassword = async (req, res) => {
 // =====================================
 
 export const getSessions = async (req, res) => {
-
     try {
-
         const sessions = await Session.find({
             user: req.user.id,
             revokedAt: null,
@@ -799,7 +766,6 @@ export const getSessions = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("GET SESSIONS ERROR:", error);
 
         return res.status(500).json({
@@ -814,9 +780,7 @@ export const getSessions = async (req, res) => {
 // =====================================
 
 export const revokeSession = async (req, res) => {
-
     try {
-
         const session = await Session.findOneAndUpdate(
             {
                 _id: req.params.sessionId,
@@ -848,7 +812,6 @@ export const revokeSession = async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("REVOKE SESSION ERROR:", error);
 
         return res.status(500).json({

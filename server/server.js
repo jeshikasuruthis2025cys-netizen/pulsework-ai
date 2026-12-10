@@ -21,7 +21,7 @@ import NotificationRoutes from "./routes/NotificationRoutes.js";
 import ActivityRoutes from "./routes/ActivityRoutes.js";
 
 // Socket.IO
-import { initSocket } from "./sockets/index.js";
+import { initSocket } from "./socket/index.js";
 
 // =====================================
 // ENVIRONMENT CONFIGURATION
@@ -51,12 +51,9 @@ app.use(
 
 const allowedOrigins = [
     "http://localhost:5173",
-    "http://localhost:5174",
     "http://localhost:3000",
     process.env.CLIENT_URL
-]
-    .filter(Boolean)
-    .map((origin) => origin.replace(/\/+$/, ""));
+].filter(Boolean);
 
 app.use(
     cors({
@@ -111,7 +108,10 @@ app.use(
 
 app.use(cookieParser());
 
-app.use(morgan("dev"));
+// Keep the test output clean
+if (process.env.NODE_ENV !== "test") {
+    app.use(morgan("dev"));
+}
 
 // =====================================
 // HEALTH CHECK
@@ -166,7 +166,7 @@ app.use("/api/ai-chat", AIChatRoutes);
 // Notifications (own notifications only)
 app.use("/api/notifications", NotificationRoutes);
 
-// Team activity feed (managers and admins only)
+// Team activity feed (manager only)
 app.use("/api/activity", ActivityRoutes);
 
 // =====================================
@@ -310,6 +310,7 @@ const startServer = async () => {
             console.log("/api/upload");
             console.log("/api/ai-chat");
             console.log("/api/notifications");
+            console.log("/api/activity");
             console.log("Socket.IO  : enabled");
             console.log("===================================");
 
@@ -329,6 +330,10 @@ const startServer = async () => {
 // START SERVER
 // =====================================
 
-startServer();
+// Tests (supertest) import the app and manage their own database,
+// so the server must not auto-start when NODE_ENV=test.
+if (process.env.NODE_ENV !== "test") {
+    startServer();
+}
 
 export default app;
