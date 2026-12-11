@@ -1,0 +1,90 @@
+name: PulseWorks CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pulseworks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install backend dependencies
+        run: npm ci
+
+      - name: Run backend test suite
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-not-for-production
+          REFRESH_TOKEN_SECRET: ci-test-refresh-secret-not-for-production
+        run: npm test
+
+  frontend-build:
+    name: Frontend production build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+  production-smoke-test:
+    name: Verify deployed production app
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Wait for backend deployment and check health
+        env:
+          HEALTH_URL: https://pulsework-ai-y0i0.onrender.com/api/health
+        run: |
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error "$HEALTH_URL"; then
+              echo "Backend health check passed."
+              exit 0
+            fi
+            echo "Backend not ready yet (attempt $attempt/30). Waiting 15 seconds..."
+            sleep 15
+          done
+          echo "Backend health check failed after 30 attempts."
+          exit 1
+
+      - name: Check deployed frontend
+        run: curl --fail --silent --show-error --location https://pulsework-ai-delta.vercel.app/ -o /dev/null
+
